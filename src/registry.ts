@@ -1,4 +1,5 @@
 import {
+  compdefFunction,
   fetchHttpCompletion,
   findBundledCompletion,
   githubRawUrls,
@@ -64,7 +65,11 @@ export const tools: Record<string, RegistryEntry> = {
   cmctl: standard,
   k9s: standard,
   kind: standard,
-  'kubectl-ai': standard,
+  'kubectl-ai': {
+    ...standardCommands('kubectl-ai'),
+    aliases: ['github:GoogleCloudPlatform/kubectl-ai'],
+    completionName: 'kubectl-ai',
+  },
   minikube: standard,
   kustomize: standard,
   argocd: standard,
@@ -84,7 +89,12 @@ export const tools: Record<string, RegistryEntry> = {
   velero: standard,
 
   // Rust ecosystem
-  rustup: completions,
+  rustup: {
+    providedBy: 'rust',
+    zsh: 'rustup completions zsh',
+    bash: 'rustup completions bash',
+    fish: 'rustup completions fish',
+  },
   deno: completions,
   starship: completions,
   uv: generateShell,
@@ -105,11 +115,26 @@ export const tools: Record<string, RegistryEntry> = {
   usage: completionsFlag,
 
   // Python tools
-  ipython: argcomplete('ipython'),
-  patool: argcomplete('patool'),
+  ipython: { ...argcomplete('ipython'), aliases: ['pipx:ipython'], completionName: 'ipython' },
+  patool: { ...argcomplete('patool'), aliases: ['pipx:patool'], completionName: 'patool' },
   poetry: completions,
-  ratarmount: argcomplete('ratarmount'),
-  pdm: standard,
+  ratarmount: {
+    ...argcomplete('ratarmount'),
+    aliases: ['pipx:ratarmount'],
+    completionName: 'ratarmount',
+  },
+  // pdm prints a comment above `#compdef`, which stops zsh loading the file from fpath.
+  pdm: {
+    shells: ['zsh', 'bash', 'fish'],
+    handler: async (tool, shell) => {
+      const completion = await runMiseCommand(tool, ['pdm', 'completion', shell]);
+      if (!completion || shell !== 'zsh') {
+        return completion;
+      }
+      const start = completion.search(/^#compdef/m);
+      return start === -1 ? null : completion.slice(start);
+    },
+  },
 
   // Cloud CLIs
   flyctl: standard,
@@ -123,7 +148,11 @@ export const tools: Record<string, RegistryEntry> = {
   // Container tools
   cosign: standard,
   dive: standard,
-  dockerfmt: standard,
+  dockerfmt: {
+    ...standardCommands('dockerfmt'),
+    aliases: ['aqua:reteps/dockerfmt'],
+    completionName: 'dockerfmt',
+  },
   grype: standard,
   nerdctl: standard,
   oras: standard,
@@ -165,7 +194,12 @@ export const tools: Record<string, RegistryEntry> = {
   lefthook: standard,
   'mermaid-ascii': standard,
   oc: standard,
-  opencode: standard,
+  // opencode (yargs) ignores its argument and picks the script from $SHELL; yargs has no fish
+  // script.
+  opencode: {
+    zsh: 'env SHELL=zsh opencode completion',
+    bash: 'env SHELL=bash opencode completion',
+  },
   pulumi: standard,
   rumdl: completions,
   step: standard,
@@ -183,15 +217,23 @@ export const tools: Record<string, RegistryEntry> = {
     aliases: ['github:alltuner/mise-completions-sync'],
     completionName: 'misecompsync',
   },
+  // bun picks the script from $SHELL, so pin it per shell.
   bun: {
-    zsh: 'bun completions',
-    bash: 'bun completions',
-    fish: 'bun completions',
+    zsh: 'env SHELL=zsh bun completions',
+    bash: 'env SHELL=bash bun completions',
+    fish: 'env SHELL=fish bun completions',
   },
+  // npm's script is sourced and picks a branch for whichever completion system is loaded; zsh gets
+  // the function from its `compdef` branch.
   npm: {
     completionName: 'npm',
-    zsh: 'npm completion',
-    bash: 'npm completion',
+    shells: ['zsh', 'bash'],
+    handler: async (tool, shell) => {
+      const completion = await runMiseCommand(tool, ['npm', 'completion']);
+      return completion && shell === 'zsh'
+        ? compdefFunction(completion, '_npm_completion', 'npm')
+        : completion;
+    },
   },
   pnpm: (tool: MiseToolInfo) => ({
     zsh: `${tool.name} completion zsh`,
@@ -214,10 +256,11 @@ export const tools: Record<string, RegistryEntry> = {
     zsh: 'saml2aws --completion-script-zsh',
     bash: 'saml2aws --completion-script-bash',
   },
+  // rustup has no fish completions for cargo.
   cargo: {
+    providedBy: 'rust',
     zsh: 'rustup completions zsh cargo',
     bash: 'rustup completions bash cargo',
-    fish: 'rustup completions fish cargo',
   },
   pipx: {
     ...argcomplete('pipx'),
@@ -306,8 +349,9 @@ export const tools: Record<string, RegistryEntry> = {
     bash: 'fx --comp bash',
     fish: 'fx --comp fish',
   },
+  // pkl's zsh script runs compinit and registers through bashcompinit, so zsh never loads it from
+  // fpath.
   pkl: {
-    zsh: 'pkl shell-completion zsh',
     bash: 'pkl shell-completion bash',
     fish: 'pkl shell-completion fish',
   },
@@ -336,7 +380,8 @@ export const tools: Record<string, RegistryEntry> = {
     completionName: 'fj',
   },
   // trash-cli (installed as `pipx:trash-cli`) provides several commands, each with its own
-  // completion. Only zsh and bash are supported.
+  // completion. Only zsh and bash are supported, and only when installed with its completion
+  // extra: `pipx:trash-cli[extras=completion]`.
   trash: trashCommand('trash'),
   'trash-empty': trashCommand('trash-empty'),
   'trash-list': trashCommand('trash-list'),
@@ -389,10 +434,21 @@ export const tools: Record<string, RegistryEntry> = {
     bash: 'rclone completion bash -',
     fish: 'rclone completion fish -',
   },
+  // scw's zsh script is sourced: it runs compinit, then registers `_scw` with compdef.
   'scaleway-cli': {
-    zsh: 'scw autocomplete script shell=zsh',
-    bash: 'scw autocomplete script shell=bash',
-    fish: 'scw autocomplete script shell=fish',
+    completionName: 'scw',
+    shells: ['zsh', 'bash', 'fish'],
+    handler: async (tool, shell) => {
+      const completion = await runMiseCommand(tool, [
+        'scw',
+        'autocomplete',
+        'script',
+        `shell=${shell}`,
+      ]);
+      return completion && shell === 'zsh'
+        ? compdefFunction(completion, '_scw', 'scw')
+        : completion;
+    },
   },
   rg: {
     aliases: ['ripgrep'],
@@ -405,6 +461,14 @@ export const tools: Record<string, RegistryEntry> = {
     zsh: 'tree-sitter complete --shell zsh',
     bash: 'tree-sitter complete --shell bash',
     fish: 'tree-sitter complete --shell fish',
+  },
+  // Keyed by registry name, not binary: mise's bare `cf` is the Cloud Foundry CLI, which has no
+  // `complete` command.
+  'cloudflare-cf': {
+    completionName: 'cf',
+    zsh: 'cf complete zsh',
+    bash: 'cf complete bash',
+    fish: 'cf complete fish',
   },
   nix: {
     zsh: 'nix --extra-experimental-features nix-command completion zsh',
@@ -432,6 +496,27 @@ export const tools: Record<string, RegistryEntry> = {
     bash: '**/completions/killport.bash',
     fish: '**/completions/killport.fish',
   }),
+
+  // tlrc installs `tldr`. Its release archive (aqua) ships the completion files, but a `cargo:tlrc`
+  // build has none, so those are fetched from the matching tag instead.
+  tlrc: {
+    source: 'http',
+    completionName: 'tldr',
+    handler: async (tool, shell) =>
+      await findBundledCompletion(tool.install_path, {
+        zsh: '**/_tldr',
+        bash: '**/tldr.bash',
+        fish: '**/tldr.fish',
+      }, shell) ??
+        await fetchHttpCompletion(
+          githubRawUrls('tldr-pages/tlrc', `v${tool.version}`, {
+            zsh: 'completions/_tldr',
+            bash: 'completions/tldr.bash',
+            fish: 'completions/tldr.fish',
+          }),
+          shell,
+        ),
+  },
 
   yazi: bundled({
     zsh: '**/completions/_yazi',

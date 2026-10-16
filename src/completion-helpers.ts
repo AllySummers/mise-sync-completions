@@ -53,21 +53,36 @@ export const fetchHttpCompletion = async (
   return res.ok ? await res.text() : null;
 };
 
-export const normalizeVersionTag = (version: string): string =>
-  version.replace(/^v/, '').split(/[+-\s]/)[0]!;
-
 export const githubRawUrls = (
   repo: `${string}/${string}`,
-  tag: string,
+  ref: string,
   paths: Record<Shell, string>,
-): Record<Shell, string> => {
-  const ref = normalizeVersionTag(tag);
-  return Object.fromEntries(
+): Record<Shell, string> =>
+  Object.fromEntries(
     Object.entries(paths).map(([shell, path]) => [
       shell,
       `https://raw.githubusercontent.com/${repo}/${ref}/${path}`,
     ]),
   ) as Record<Shell, string>;
+
+/**
+ * Turns a zsh script meant to be sourced from an rc file into one zsh can autoload from fpath: the
+ * body of the function that `compdef <fn> <command>` registers, under a `#compdef` line. `null`
+ * when the script has no such registration.
+ */
+export const compdefFunction = (script: string, fn: string, command: string): string | null => {
+  const lines = script.split('\n');
+  const end = lines.findIndex((line) => line.trim() === `compdef ${fn} ${command}`);
+  const start = lines.findLastIndex((line, i) =>
+    i < end && line.replaceAll(/\s/g, '') === `${fn}(){`
+  );
+  if (start === -1 || lines[end - 1]?.trim() !== '}') {
+    return null;
+  }
+  const body = lines.slice(start + 1, end - 1);
+  const indent = body[0]?.match(/^\s*/)?.[0] ?? '';
+  const dedented = body.map((line) => line.startsWith(indent) ? line.slice(indent.length) : line);
+  return `#compdef ${command}\n${dedented.join('\n')}\n`;
 };
 
 /**
