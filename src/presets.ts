@@ -38,6 +38,12 @@ export const completionsFlag = (tool: MiseToolInfo) => ({
   fish: `${tool.name} --completions fish`,
 });
 
+export const completionOption = (tool: MiseToolInfo) => ({
+  zsh: `${tool.name} --completion zsh`,
+  bash: `${tool.name} --completion bash`,
+  fish: `${tool.name} --completion fish`,
+});
+
 export const generateComplete = (tool: MiseToolInfo) => ({
   zsh: `${tool.name} --generate=complete-zsh`,
   bash: `${tool.name} --generate=complete-bash`,

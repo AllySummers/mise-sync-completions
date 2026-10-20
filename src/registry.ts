@@ -7,6 +7,7 @@ import {
 } from './completion-helpers.ts';
 import {
   argcomplete,
+  completionOption,
   completions,
   completionsFlag,
   genCompletions,
@@ -394,21 +395,14 @@ export const tools: Record<string, RegistryEntry> = {
     bash: 'openspec completion generate bash',
     fish: 'openspec completion generate fish',
   },
+  jactionlint: completionOption,
   prek: {
     zsh: 'prek util generate-shell-completion zsh',
     bash: 'prek util generate-shell-completion bash',
     fish: 'prek util generate-shell-completion fish',
   },
-  task: {
-    zsh: 'task --completion zsh',
-    bash: 'task --completion bash',
-    fish: 'task --completion fish',
-  },
-  bat: {
-    zsh: 'bat --completion zsh',
-    bash: 'bat --completion bash',
-    fish: 'bat --completion fish',
-  },
+  task: completionOption,
+  bat: completionOption,
   fd: {
     zsh: 'fd --gen-completions zsh',
     bash: 'fd --gen-completions bash',
