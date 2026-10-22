@@ -40,9 +40,9 @@ time you press Tab.
 
 ### Requirements
 
-- [mise](https://mise.jdx.dev). Handing off to packslip needs a mise with
-  `mise completion --tool` (developed against 2026.9.17). On an older mise the
-  probe simply fails, so every tool keeps its generated fallback file.
+- [mise](https://mise.jdx.dev), recent enough to load packslip completions
+  (`mise completion --tool`; developed against 2026.10.15). Older versions are
+  not supported.
 - [deno](https://deno.com/) — install via mise (`tools.deno = "2.8.2"` above)
 
 ### Shell wiring
@@ -188,13 +188,15 @@ mise run sync-completions --print-path
    the same output file (aliases), one owner is chosen deterministically.
 4. Chooses a provider for each executable and shell before consulting the cache,
    including with `--force`. For an install with a `.mise-packslip.json`, it
-   asks mise itself: `mise completion <shell> --tool <executable>`, run outside
-   any project.
-   - **packslip**: mise prints a completion. Nothing is generated. A file this
-     task generated earlier is removed if it is unchanged.
-   - **generated**: anything else (not a packslip install, no completion for
-     this executable and shell, or a failed probe). The registry command or
-     handler runs. A failed probe never removes anything.
+   reads the statement's `resources`, without spawning mise.
+   - **packslip**: the statement lists a `completion` for this shell, or a
+     `cli-spec` mise derives one from, for this executable. Resources without a
+     `bin` belong to the tool's own command. Nothing is generated. If the
+     previous record was a generated file, that file is removed if it is
+     unchanged.
+   - **generated**: anything else (not a packslip install, no matching
+     resource, or an unreadable statement). The registry command or handler
+     runs.
 5. Skips a generated file when its recorded shell, path, tool, version, install
    path, pinned `requires` versions, and content hash all still match.
    Otherwise it regenerates the file by running the exact discovered versions
@@ -225,8 +227,8 @@ which can fire a `postinstall` hook even for an installed tool (seen with
 aube-based `npm:` installs). With the hook above, that would start a second
 sync inside the first, which then waits on the lock the first holds, so both
 hang. Every `mise` subprocess this task spawns (`x`, `ls`, `registry`,
-`completion --tool`, `--version`) therefore runs with `MISE_NO_HOOKS=1`, so
-none of them run your hooks.
+`--version`) therefore runs with `MISE_NO_HOOKS=1`, so none of them run your
+hooks.
 
 ## Checking packslip completions
 
@@ -332,9 +334,9 @@ mise run fmt --check
 mise run test       # fixture tests; uses a fake `mise` on PATH and temp dirs only
 ```
 
-Packslip detection lives in [`src/packslip.ts`](src/packslip.ts). It asks mise
-rather than parsing packslip metadata; the only internal detail it relies on is
-the `.mise-packslip.json` marker file, used to avoid probing non-packslip tools.
+Packslip detection lives in [`src/packslip.ts`](src/packslip.ts). It reads the
+`resources` of the [packslip](https://packslip.dev) statement mise leaves at
+`.mise-packslip.json` in each packslip install, so it never spawns a process.
 
 Clone and point mise at a local path while developing:
 

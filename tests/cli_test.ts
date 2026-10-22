@@ -10,11 +10,6 @@ case "$1" in
   --version) echo "2026.9.17 macos-arm64 (2026-09-29)" ;;
   ls) cat "$FAKE_MISE_LS" ;;
   registry) cat "$FAKE_MISE_REGISTRY" ;;
-  completion)
-    # completion <shell> --tool <command>: packslip completion only if the test listed "<shell> <command>".
-    grep -qx "$2 $4" "$FAKE_MISE_PACKSLIP" 2>/dev/null || exit 1
-    printf '# packslip %s %s\\n' "$4" "$2"
-    ;;
   x)
     [ -n "$FAKE_MISE_FAIL" ] && exit 1
     shift
@@ -55,7 +50,6 @@ const harness = async () => {
     FAKE_MISE_LOG: join(root, 'mise.log'),
     FAKE_MISE_LS: join(root, 'ls.json'),
     FAKE_MISE_REGISTRY: join(root, 'registry.json'),
-    FAKE_MISE_PACKSLIP: join(root, 'packslip.txt'),
     FAKE_MISE_OUTPUTS: join(root, 'outputs'),
   };
   await Deno.mkdir(env.FAKE_MISE_OUTPUTS!);
@@ -111,17 +105,22 @@ const harness = async () => {
     },
 
     /**
-     * Makes an installed tool a packslip install whose `commands` mise completes natively in every
-     * shell: the statement file is the marker the task looks for, the list is what the fake
-     * `mise completion --tool` accepts.
+     * Makes an installed tool a packslip install whose statement lists `resources`. By default,
+     * a completion in every shell for its own command (resources without a `bin`).
      */
-    async packslip(name: string, version: string, commands: string[] = [name]) {
+    async packslip(
+      name: string,
+      version: string,
+      resources: Record<string, string>[] = (['zsh', 'bash', 'fish'] as const).map((shell) => ({
+        kind: 'completion',
+        shell,
+      })),
+    ) {
       const dir = join(h.install(name.replaceAll('/', '-')), version);
-      await Deno.writeTextFile(join(dir, '.mise-packslip.json'), '{}');
-      const lines = commands.flatMap((c) =>
-        (['zsh', 'bash', 'fish'] as const).map((s) => `${s} ${c}`)
+      await Deno.writeTextFile(
+        join(dir, '.mise-packslip.json'),
+        JSON.stringify({ predicate: { resources } }),
       );
-      await Deno.writeTextFile(env.FAKE_MISE_PACKSLIP!, lines.join('\n') + '\n', { append: true });
     },
 
     /** Makes `mise x ... -- <command>` print `text` instead of the generic fake completion. */
@@ -225,11 +224,11 @@ test('provider is reconsidered before the cache; --force never overrides packsli
 
   await h.packslip('hk', '2.4.0');
   const out = await h.run({ force: true });
-  assert.match(out, /retire hk/);
+  assert.match(out, /remove hk/);
   assert.match(out, /removed: 1/);
   assert.ok(!(await h.calls()).some((c) => c.args.includes('-- hk ')));
   assert.equal(await exists(h.file('zsh', '_hk')), false);
-  assert.equal((await h.state()).outputs[h.file('zsh', '_hk')].provider, 'packslip');
+  assert.equal((await h.state()).outputs[h.file('zsh', '_hk')], undefined);
 
   await Deno.remove(join(h.install('hk'), '2.4.0', '.mise-packslip.json'));
   await h.run();
@@ -245,20 +244,31 @@ test('an edited generated file is preserved at handoff', async (h) => {
   assert.equal(await Deno.readTextFile(h.file('zsh', '_hk')), '# edited\n');
 });
 
-test('a packslip install mise cannot complete keeps the fallback', async (h) => {
-  await h.tools({ hk: { version: '2.4.0' } });
-  // A packslip install, but the (fake) mise has no completion for it: a man-page-only release,
-  // a missing resource, or a mise too old to know `--tool` all look like this.
-  await Deno.writeTextFile(join(h.install('hk'), '2.4.0', '.mise-packslip.json'), '{}');
+test('a packslip install without a completion for the shell keeps the fallback', async (h) => {
+  await h.tools({ hk: { version: '2.4.0' }, usage: { version: '6.12.0' } });
+  // A man-page-only release, and one that only ships a fish completion.
+  await h.packslip('hk', '2.4.0', [{ kind: 'man' }]);
+  await h.packslip('usage', '6.12.0', [{ kind: 'completion', shell: 'fish' }]);
   const out = await h.run();
   assert.match(out, /wrote {2}hk@2\.4\.0/);
-  assert.ok((await h.calls()).some((c) => c.args === 'completion zsh --tool hk'));
+  assert.match(out, /wrote {2}usage@6\.12\.0/);
   assert.equal((await h.state()).outputs[h.file('zsh', '_hk')].provider, 'generated');
+  assert.match(await h.run({ shell: 'fish' }), /packslip usage/);
 });
 
-test('tools without a packslip statement are never probed', async (h) => {
-  await h.tools({ deno: { version: '2.1.0' } });
-  await h.run();
+test('a CLI spec, or a completion for that bin, counts as a packslip completion', async (h) => {
+  await h.tools({ hk: { version: '2.4.0' }, usage: { version: '6.12.0' } });
+  await h.packslip('hk', '2.4.0', [{ kind: 'cli-spec', bin: 'hk' }]);
+  await h.packslip('usage', '6.12.0', [{ kind: 'completion', shell: 'zsh', bin: 'other' }]);
+  const out = await h.run();
+  assert.match(out, /packslip hk@2\.4\.0/);
+  assert.match(out, /wrote {2}usage@6\.12\.0/, "another bin's completion does not count");
+});
+
+test('packslip detection reads the statement without spawning mise', async (h) => {
+  await h.tools({ hk: { version: '2.4.0' } });
+  await h.packslip('hk', '2.4.0');
+  assert.match(await h.run(), /packslip: 1/);
   assert.ok(!(await h.calls()).some((c) => c.args.startsWith('completion')));
 });
 
@@ -407,8 +417,8 @@ test('providedBy entries run under the providing tool, and hand off per executab
   assert.ok(calls.some((c) => c.args === 'x uv@0.5.0 -- uvx --generate-shell-completion zsh'));
   assert.ok(await exists(h.file('zsh', '_uvx')));
 
-  await h.packslip('uv', '0.5.0', ['uvx']);
-  assert.match(await h.run(), /retire uvx/);
+  await h.packslip('uv', '0.5.0', [{ kind: 'completion', shell: 'zsh', bin: 'uvx' }]);
+  assert.match(await h.run(), /remove uvx/);
   assert.equal(await exists(h.file('zsh', '_uvx')), false);
   assert.ok(await exists(h.file('zsh', '_uv')), 'uv itself is not covered, so it stays');
 });
@@ -539,8 +549,8 @@ test('every mise subprocess runs with hooks disabled', async (h) => {
   await h.run({ force: true });
   const calls = await h.calls();
   const kinds = new Set(calls.map((c) => c.args.split(' ')[0]));
-  // `--version`, `ls`, `registry`, `completion --tool` (packslip check) and `x` (generation).
-  for (const kind of ['--version', 'ls', 'registry', 'completion', 'x']) {
+  // `--version`, `ls`, `registry`, and `x` (generation).
+  for (const kind of ['--version', 'ls', 'registry', 'x']) {
     assert.ok(kinds.has(kind), `expected a mise ${kind} call`);
   }
   for (const call of calls) {

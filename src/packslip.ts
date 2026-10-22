@@ -1,39 +1,43 @@
 import { join } from 'node:path';
-import { runMise } from './completion-helpers.ts';
 import type { Shell } from './shared.ts';
 
-/**
- * `mise` leaves this beside every packslip install. It is the only internal mise layout this
- * module depends on, and only to avoid a subprocess per non-packslip tool.
- */
+/** The statement `mise` leaves beside every packslip install ([spec](https://packslip.dev)). */
 const STATEMENT_FILE = '.mise-packslip.json';
 
-const isPackslipInstall = async (installPath: string): Promise<boolean> => {
-  if (!installPath) {
-    return false;
-  }
-  try {
-    return (await Deno.stat(join(installPath, STATEMENT_FILE))).isFile;
-  } catch {
-    return false;
-  }
-};
+interface Resource {
+  kind?: string;
+  shell?: string;
+  bin?: string;
+}
 
 /**
- * Whether mise itself can print `command`'s `shell` completion from its active packslip install
- * (a vendor file, a script derived from a CLI spec, or the tool's own generator). That is the
- * same command mise's shell loaders run, so it answers "will mise load this itself?" directly.
- *
- * Any failure, including a mise too old to know `--tool`, means "no": the caller keeps
- * its own generated completion, and nothing is removed on the strength of a failed probe.
+ * Whether mise loads `command`'s `shell` completion itself, judged from the install's packslip
+ * statement: a vendor completion for that shell, or a CLI spec mise derives one from. A resource
+ * without a `bin` belongs to the tool's own command, so it only counts when `primary` (not for
+ * `providedBy` executables). A missing or unreadable statement means "no", so the caller keeps
+ * generating its own completion.
  */
 export const hasPackslipCompletion = async (
   installPath: string,
   command: string,
   shell: Shell,
+  primary: boolean,
 ): Promise<boolean> => {
-  if (!await isPackslipInstall(installPath)) {
+  if (!installPath) {
     return false;
   }
-  return await runMise(['completion', shell, '--tool', command]) !== null;
+  let resources: unknown;
+  try {
+    resources = JSON.parse(await Deno.readTextFile(join(installPath, STATEMENT_FILE)))
+      ?.predicate?.resources;
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(resources)) {
+    return false;
+  }
+  return resources.some(({ kind, shell: forShell, bin }: Resource) =>
+    (bin ? bin === command : primary) &&
+    (kind === 'cli-spec' || (kind === 'completion' && forShell === shell))
+  );
 };

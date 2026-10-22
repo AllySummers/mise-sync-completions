@@ -1,5 +1,6 @@
 import { basename, dirname, join, resolve } from 'node:path';
 import { miseToolSpec, runMise } from './completion-helpers.ts';
+import { setTimeout } from 'node:timers/promises';
 import { handlers as customHandlers } from './custom-completions.ts';
 import { hasPackslipCompletion } from './packslip.ts';
 import { tools as builtinTools } from './registry.ts';
@@ -26,7 +27,7 @@ interface OutputRecord {
   install_path: string;
   /** Pinned `tool@version` specs the generator ran with, so upgrading a `requires` tool regenerates. */
   specs: string[];
-  /** `generated`: this task wrote the file. `packslip`: mise loads the completion itself. */
+  /** `generated`: this task wrote the file. `packslip`: left by older runs; reconciliation drops it. */
   provider: 'generated' | 'packslip';
   revision: number;
   /** sha256 of the generated file as written; the proof of ownership required before removing it. */
@@ -124,7 +125,7 @@ const lockState = async (statePath: string, timeoutMs = LOCK_TIMEOUT_MS): Promis
           'run holds it. If none is running, delete the lock file.',
       );
     }
-    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
+    await setTimeout(LOCK_POLL_MS);
   }
   return file;
 };
@@ -522,25 +523,6 @@ const sync = async ({
     counts.failed++;
   };
 
-  /** Mise loads this completion itself: retire our file if (and only if) we wrote it unchanged. */
-  const handOff = async (t: SyncTarget) => {
-    const record = state.outputs[t.path];
-    const file = `${shell}/${basename(t.path)}`;
-    const onDisk = await inspectOutput(t.path);
-    if (owns(record, onDisk)) {
-      await Deno.remove(t.path);
-      counts.removed++;
-      log(`  retire ${t.syncName} → ${file} (mise loads it natively)`);
-    } else if (record?.provider === 'generated' && onDisk.kind !== 'missing') {
-      console.warn(`  WARN   ${t.syncName}: ${file} changed since it was written; preserved`);
-    } else if (onDisk.kind !== 'missing') {
-      log(`  keep   ${file} (not written by this task)`);
-    }
-    state.outputs[t.path] = { ...baseRecord(t, shell, []), provider: 'packslip' };
-    counts.packslip++;
-    log(`  packslip ${t.syncName}@${t.info.version} (${shell})`);
-  };
-
   /** Run one target's work, logging its elapsed time when verbose. */
   const timed = async (t: SyncTarget, work: () => Promise<void>) => {
     const start = performance.now();
@@ -561,9 +543,13 @@ const sync = async ({
           return;
         }
 
-        if (await hasPackslipCompletion(info.install_path, t.completionName, shell)) {
-          retained.add(path);
-          await handOff(t);
+        // Mise loads this one itself. Not retaining the path lets reconciliation retire a file we
+        // generated before the switch, under the same ownership rules as any other stale output.
+        if (
+          await hasPackslipCompletion(info.install_path, t.completionName, shell, !isProvidedBy(t))
+        ) {
+          counts.packslip++;
+          log(`  packslip ${syncName}@${info.version} (${shell})`);
           return;
         }
 
