@@ -539,6 +539,22 @@ test("a plain install is matched through its registry short name's binary", asyn
   assert.equal((await h.state()).outputs[h.file('zsh', '_hubble')].sync_name, 'hubble');
 });
 
+test('an unchanged run spawns no per-tool processes', async (h) => {
+  // Runs on every postinstall, so its cost must not grow with the number of tools.
+  await h.tools({
+    deno: { version: '2.1.0' },
+    hk: { version: '2.4.0' },
+    usage: { version: '6.12.0' },
+    'github:railwayapp/cli': { version: '4.10.0' },
+  });
+  await h.packslip('usage', '6.12.0');
+  await h.run();
+  await h.calls();
+  assert.match(await h.run(), /updated: 0/);
+  const kinds = (await h.calls()).map((c) => c.args.split(' ')[0]).toSorted();
+  assert.deepEqual(kinds, ['--version', 'ls', 'registry']);
+});
+
 test('every mise subprocess runs with hooks disabled', async (h) => {
   // A postinstall hook that re-runs this task would wait on the lock this run holds.
   await h.tools({

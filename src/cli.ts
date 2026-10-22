@@ -420,12 +420,12 @@ const discoverTools = async (): Promise<Record<string, MiseToolInfo> | null> => 
   );
 };
 
-/** `mise ls` does not list mise itself. */
-const addMiseSelf = async (tools: Record<string, MiseToolInfo>): Promise<void> => {
+/** mise itself, which `mise ls` does not list, or `null` when its version can't be read. */
+const discoverMise = async (): Promise<MiseToolInfo | null> => {
   const version = (await runMise(['--version']))?.trim().split(/\s+/).at(0);
-  if (version) {
-    tools.mise = { name: 'mise', version, install_path: '', installed: true, active: true };
-  }
+  return version
+    ? { name: 'mise', version, install_path: '', installed: true, active: true }
+    : null;
 };
 
 const sameList = (a: string[], b: string[]): boolean =>
@@ -487,15 +487,15 @@ const sync = async ({
   const disabled = new Set(disabledTools);
   const outputDir = resolve(completionsPath);
 
-  const [state, registry, discovered, miseRegistry] = await Promise.all([
+  const [state, registry, discovered, miseRegistry, mise] = await Promise.all([
     readState(statePath),
     loadRegistry(registryPath),
     discoverTools(),
     loadMiseRegistry(),
+    discoverMise(),
   ]);
 
-  const tools = { ...discovered };
-  await addMiseSelf(tools);
+  const tools = { ...discovered, ...(mise && { mise }) };
 
   const backendNames = resolveRegistryNames(Object.keys(tools), miseRegistry, registry);
   const { owners, shadowed } = assignOwners(

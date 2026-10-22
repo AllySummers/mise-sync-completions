@@ -1,4 +1,3 @@
-import { expandGlob } from '@std/fs';
 import { sep } from 'node:path';
 import type { MiseToolInfo, Shell } from './shared.ts';
 
@@ -101,6 +100,8 @@ export const findBundledCompletion = async (
     return null;
   }
   try {
+    // Loaded on demand: only a cache miss for a bundled tool needs it, not every run.
+    const { expandGlob } = await import('@std/fs');
     const paths: string[] = [];
     for await (const entry of expandGlob(glob, { root: installPath, includeDirs: false })) {
       paths.push(entry.path);
