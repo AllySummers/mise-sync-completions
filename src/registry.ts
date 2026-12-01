@@ -195,6 +195,11 @@ export const tools: Record<string, RegistryEntry> = {
   lefthook: standard,
   'mermaid-ascii': standard,
   oc: standard,
+  ocr: {
+    ...standardCommands('ocr'),
+    aliases: ['github:alibaba/open-code-review'],
+    completionName: 'ocr',
+  },
   // opencode (yargs) ignores its argument and picks the script from $SHELL; yargs has no fish
   // script.
   opencode: {
